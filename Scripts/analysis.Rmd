@@ -1,0 +1,242 @@
+---
+title: "Senior Policy Analyst Quantitative Task"
+author: "Benji Reade Malagueño"
+date: "`r Sys.Date()`"
+output: pdf_document
+---
+
+# Setup
+
+Import packages
+```{r, echo = F}
+suppressWarnings({
+    library(tidyverse)
+    library(here)
+    library(lubridate)
+    library(zoo)})
+```
+
+Set settings and universal variables, including colorscheme for T lines
+```{r setup, include=FALSE}
+knitr::opts_knit$set(root.dir = here())
+knitr::opts_chunk$set(echo = TRUE)
+options(scipen = 999)
+
+mbta_colors = c(
+  "Blue Line"   = "#003DA5",
+  "Green Line"  = "#00843D",
+  "Orange Line" = "#ED8B00",
+  "Red Line"    = "#DA291C",
+  "Silver Line" = "#7C878E")
+
+Sys.setlocale("LC_TIME", "English")
+```
+
+
+
+# Import and process data
+
+Import daily ridership data provided via email.
+Exclude the Silver Line, as only the 4 rail lines are mentioned in the task memo. Moreover, exclude Orange Line data from August 19 to September 18, 2022, which was the duration of the line's closure. 
+
+Convert date column to 'date' format to facilitate time series analysis. 
+Create dummy variable for weekdays vs weekdays to allow for comparative analysis of trends across those categories. 
+Also create categorical variables related to the Sumner Tunnel Closure, which occurred July 5th to August 31st, 2023:
+  1) closure vs non-closure period, 2) before vs during vs after closure, 3) closure dates in 2022 vs 2023
+Generate a 7-day rolling average for visualisation as a time series
+
+```{r}
+ridership = read.csv("Data/Daily ridership/Task - Strategic Research 2026-11 MBTA Gated Station Validations by line 2022.05_2023.09.csv")%>%
+  rename(date = servicedate, line = route_or_line)%>%
+  filter(line != "Silver Line")%>%
+  mutate(date = as.Date(date, "%m/%d/%Y"), 
+         validations = ifelse(line == "Orange Line" & date >= as.Date("2022-08-19") & date < as.Date("2022-09-19"), NA, validations),
+         day_type = ifelse(wday(date) %in% c(1, 7), "Weekend", "Weekday"),
+         closure = case_when(
+            date < as.Date("2023-07-05") ~ "Pre-Closure",
+            date >= as.Date("2023-07-05") & date <= as.Date("2023-08-31") ~ "Closure",
+            date > as.Date("2023-08-31") ~ "Post-Closure"),
+         closure = factor(closure, levels = c("Pre-Closure", "Closure", "Post-Closure")),
+         closure_binary = ifelse(closure == "Closure", 1, 0),
+         closure_equivalent = case_when(
+           date >= as.Date("2022-07-05") & date <= as.Date("2022-08-31") ~ "Jul 5-Aug 31, 2022",
+           date >= as.Date("2023-07-05") & date <= as.Date("2023-08-31") ~ "Jul 5-Aug 31, 2023"))%>%
+  group_by(line)%>%
+  mutate(weekly_avg = rollmean(validations, k = 7, fill = NA, align = 'right'))
+```
+
+
+# Time series
+
+Time series plot
+```{r}
+ggplot(ridership, aes(x = date, y = weekly_avg, colour = line))+
+  geom_line(lwd = 0.6)+
+  theme_bw()+
+  labs(x = "Date", 
+       y = "Total Daily Ridership, 7-Day Rolling Average", 
+       colour = "", 
+       title = "Ridership Across T Lines, 7-Day Rolling Average",
+       caption = "Note: Ridership measured through MBTA Gated Station Validations \n 2022 Orange Line closure excluded from time series")+
+  scale_colour_manual(values = mbta_colors)+
+  scale_x_date(date_breaks = "3 months", date_labels = "%b %Y")+
+  
+  annotate("rect", xmin = as.Date("2023-07-05"), xmax = as.Date("2023-08-31"), ymin = -Inf, ymax = Inf, fill = "skyblue", alpha = 0.3) +
+  annotate("text", x = as.Date("2023-08-03"), y = 90000, label = "Sumner \n Tunnel \n Closure", size = 3.5)
+```
+# Before vs During vs After Closure
+
+Let's generate summary statistics by line for each of the three phases: 1) before, 2) during, and 3) after the Sumner Tunnel Closure
+```{r}
+ridership_summary = ridership%>%
+  filter(validations > 0)%>%
+  group_by(line, closure) %>%
+  summarise(
+    median = median(validations),
+    lowq = quantile(validations, 0.025),
+    highq = quantile(validations, 0.975),
+    q25 = quantile(validations, 0.25),
+    q75 = quantile(validations, 0.75),
+    mean = mean(validations),
+    .groups = "drop")
+```
+
+We can now generate bar plots illustrating how mean ridership varied across the three phases
+```{r}
+ggplot(ridership_summary, aes(x = closure, y = mean, fill = line)) +
+  geom_col(width = 0.7, alpha = 0.85) +
+  geom_errorbar(aes(ymin = lowq, ymax = highq), width = 0.2) +
+  facet_wrap(~line, scales = "free_y") +
+  scale_fill_manual(values = mbta_colors) +
+  labs(
+    x = "Closure Phase",
+    y = "Mean Daily Ridership",
+    title = "Mean Daily Ridership Before, During, and After Sumner Tunnel Closure",
+    subtitle = "Bars represent means; error bars represent 95% confidence intervals",
+    caption = "Note: Ridership measured through MBTA Gated Station Validations \n 2022 Orange Line closure excluded from time series")+
+  theme_bw() +
+  theme(legend.position = "none", axis.text.x = element_text(angle = 30, hjust = 1))
+```
+We can also put the visual into numbers, calculating the % change in ridership between phases
+```{r}
+ridership_summary %>%
+  select(line, closure, mean) %>%
+  pivot_wider(names_from = closure, values_from = mean)%>%
+  rename(pre = 2, closure = 3, post = 4)%>%
+  mutate(
+    raw_closure_vs_pre = closure-pre,
+    perc_diff_closure_vs_pre = round((closure - pre) / pre * 100, 1),
+    perc_diff_post_vs_closure = round((post - closure) / closure * 100, 1),
+    perc_diff_post_vs_pre = round((post - pre) / pre * 100, 1))
+
+ridership%>%
+  filter(validations > 0 & line == "Blue Line" & closure != "Post-Closure")%>%
+  t.test(validations ~ closure, data = .)
+```
+Insights:
+1) The Blue Line on average had 45.8% higher daily ridership during the closure (July 5-August 31, 2023), compared to the pre-closure data provided (May 1-July 31, 2023). This was a far greater increase than the other lines experienced; for example, the Red Line experiencing 4.3% lower mean daily ridership across the same periods. This amounted to a 13.6k greater mean daily ridership compared to pre-closure, which, for reference, represents about 34% of the estimated 40k daily car trips through the Sumner Tunnel. This notable increase--especially in comparison to the other lines--suggests that the Sumner Tunnel closure may have been associated with greater ridership on the Blue Line in particular.
+2) Interestingly, in the month after the closure (Sep 1-30, 2023), the Blue Line saw a 20.8% decrease in mean daily ridership compared to the closure period. However, post-closure mean daily ridership was nonetheless 15.5% greater than pre-closure mean daily ridership.
+
+Caveats:
+1) The time scales are wildly different across phases (Pre-closure spans 12+ months, closure 2 months, post-closure 1 month), and they also span different seasons, meaning that the observed differences above do not account for seasonal trends that could have impacted ridership (ex: summer tourism, college students leaving for summer break). Therefore, while the trends described above can yield interesting descriptive insights, but these should not be interpreted as the effects of the Sumner Tunnel Closure
+2) Similarly, there were other factors that could have impacted ridership during the closure apart from the closure itself. For instance, a resident of East Boston who does not have a car and never drives through the Sumner Tunnel might have decided to take advantage of the free Blue Line to go into downtown more often during the weekends and evenings. In such a case, the additional rides on the T would not have been the impact of the closure itself, but rather linked to the free fare regardless of the closure. In summary, it is important to not automatically attribute the increase in ridership to be regular drivers who switched to the T during the tunnel closure. 
+3) Finally, in the time series above, we see that Blue Line ridership steadily trended upwards through the first 6 months of 2023, before the closure. As such, the increase in ridership during the closure might have simply been the continuation of that trend, rather than stemming from the closure. 
+4) The findings above do not consider transfers between lines. For example, someone commuting from East Boston to Back Bay might take the Blue Line and transfer to the Orange Line at State, and vice versa upon returning home. This would be counted as 1 trip for each line based on tap-in validations.  
+
+
+# Summer 2022 vs 2023 comparison
+
+In order to help control for season trends, we can compare ridership during the Sumner Tunnel Closure to the same exact days in the year before the closure (July 5th-August 31st in 2022 vs 2023). 
+
+We start by again calculating summary statistics for each period. 
+```{r}
+closure_equivalent = ridership%>%
+  filter(validations > 0 & !is.na(closure_equivalent))%>%
+  group_by(line, closure_equivalent) %>%
+  summarise(
+    median = median(validations),
+    lowq = quantile(validations, 0.025),
+    highq = quantile(validations, 0.975),
+    q25 = quantile(validations, 0.25),
+    q75 = quantile(validations, 0.75),
+    mean = mean(validations),
+    .groups = "drop")
+```
+
+We can now generate bar graphs and metrics illustrating the difference in ridership
+```{r}
+ggplot(closure_equivalent, aes(x = closure_equivalent, y = mean, fill = line)) +
+  geom_col(width = 0.7, alpha = 0.85) +
+  geom_errorbar(aes(ymin = lowq, ymax = highq), width = 0.2) +
+  facet_wrap(~line, scales = "free_y") +
+  scale_fill_manual(values = mbta_colors) +
+  labs(
+    x = "Year",
+    y = "Mean Daily Ridership",
+    title = "Mean Daily Ridership During Days of Sumner Tunnel Closure, 2022 vs 2023",
+    subtitle = "Bars represent means; error bars represent 95% confidence intervals",
+    caption = "Note: Ridership measured through MBTA Gated Station Validations. \n 2022 Orange Line closure excluded from time series") +
+  theme_bw() +
+  theme(legend.position = "none", axis.text.x = element_text(angle = 0, hjust = 0.5))
+
+closure_equivalent %>%
+  select(line, closure_equivalent, mean) %>%
+  pivot_wider(names_from = closure_equivalent, values_from = mean)%>%
+  rename(closure_days_2022 = 2, closure_days_2023 = 3)%>%
+  mutate(
+    raw_diff = round(closure_days_2023 - closure_days_2022),
+    pct_diff = round((closure_days_2023 - closure_days_2022) / closure_days_2022 * 100, 1))
+```
+Insights:
+1) The results largely coincide with the before vs during vs after closure analysis outlined above. The Blue Line on average had 44.0% higher daily ridership during the closure (July 5-August 31, 2023) than during the same July 5-August 31 period in 2022. Once, again this was a far greater increase than the other lines experienced, with the Green and Orange Lines experiencing increases <5%, and the Red Line experiencing 7.7% lower mean daily ridership across the same periods. The raw difference is also quite similar, with the Blue Line seeing a 13.2k increase in mean daily ridership compared to the year before. Again, this notable increase--especially in comparison to the other lines--suggests that the Sumner Tunnel closure may have been associated with greater ridership on the Blue Line.
+
+Caveats:
+1) Although the summer 2022 vs 2023 analysis helps control for seasonal trends in ridership over the course of a year, it does not account for temporal trends spanning multiple years, such as ridership recovery following the COVID quarantine period. Thus, the 2022 dates do not provide a direct comparison or counterfactual of what ridership would have looked like without the Sumner Tunnel closure. 
+2) Caveats #2-#4 in the analysis above once more apply to this analysis
+
+
+# Weekday vs Weekend
+
+Given the notable differences we tend to observe between weekday and weekend ridership (especially post-COVID), it might be helpful to see if any of the above trends vary by weekend vs weekday. 
+```{r}
+closure_equivalent_weekends = ridership%>%
+  filter(validations > 0 & !is.na(closure_equivalent))%>%
+  group_by(line, closure_equivalent, day_type) %>%
+  summarise(
+    median = median(validations),
+    ci_lower = quantile(validations, 0.025),
+    ci_upper = quantile(validations, 0.975),
+    q25 = quantile(validations, 0.25),
+    q75 = quantile(validations, 0.75),
+    mean = mean(validations),
+    .groups = "drop")
+
+ggplot(
+  closure_equivalent_weekends,
+  aes(x = day_type, y = mean, fill = line, group = closure_equivalent)) +
+  geom_col(position = position_dodge(width = 0.8), width = 0.7) +
+  geom_errorbar(
+    aes(ymin = ci_lower, ymax = ci_upper),
+    position = position_dodge(width = 0.8),
+    width = 0.2) +
+  facet_wrap(~line, scales = "free_y") +
+  scale_fill_manual(values = mbta_colors) +
+  labs(
+    x = "",
+    y = "Mean Daily Ridership",
+    title = "Weekday vs. Weekend Ridership During Equivalent Closure Dates",
+    subtitle = "Bars represent means; error bars represent 95% confidence intervals")+
+  theme_bw()+
+  theme(legend.position = "none")
+
+closure_equivalent_weekends %>%
+  select(line, closure_equivalent, mean, day_type)%>% 
+  pivot_wider(names_from = closure_equivalent, values_from = mean)%>%
+  rename(closure_days_2022 = 3, closure_days_2023 = 4)%>%
+  mutate(
+    raw_diff = round(closure_days_2023 - closure_days_2022),
+    pct_diff = round((closure_days_2023 - closure_days_2022) / closure_days_2022 * 100, 1))
+```
+
+Insights:
+1) When comparing ridership over the closure period in 2023 with the same dates in 2022, Blue Line ridership was about 44% greater over the closure for both weekend and weekdays. In contrast, the Green Line saw weekend ridership 5.4% greater while experiencing a 1.1% decrease in weekday ridership. The Red Line saw decreases in both weekday and weekend ridership (9.0 and 1.1%, respectively). Finally, like the Green and Red Lines, the Orange Line fared better for weekend ridership than weekday ridership, experiencing a 14.1% increase in weekend ridership, compared to a 3.3% increase in weekday ridership. 
