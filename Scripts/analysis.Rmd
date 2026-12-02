@@ -70,20 +70,23 @@ ridership = read.csv("Data/Daily ridership/Task - Strategic Research 2026-11 MBT
 
 Time series plot
 ```{r}
-ggplot(ridership, aes(x = date, y = weekly_avg, colour = line))+
+time_series = ggplot(ridership, aes(x = date, y = weekly_avg, colour = line))+
   geom_line(lwd = 0.6)+
-  theme_bw()+
+  theme_bw(base_size = 22)+
   labs(x = "Date", 
        y = "Total Daily Ridership, 7-Day Rolling Average", 
        colour = "", 
-       title = "Ridership Across T Lines, 7-Day Rolling Average",
+       title = "Daily Ridership Across T Rail Lines, 7-Day Rolling Average",
        caption = "Note: Ridership measured through MBTA Gated Station Validations \n 2022 Orange Line closure excluded from time series")+
   scale_colour_manual(values = mbta_colors)+
   scale_x_date(date_breaks = "3 months", date_labels = "%b %Y")+
-  
   annotate("rect", xmin = as.Date("2023-07-05"), xmax = as.Date("2023-08-31"), ymin = -Inf, ymax = Inf, fill = "skyblue", alpha = 0.3) +
-  annotate("text", x = as.Date("2023-08-03"), y = 90000, label = "Sumner \n Tunnel \n Closure", size = 3.5)
+  annotate("text", x = as.Date("2023-08-03"), y = 90000, label = "Sumner \n Tunnel \n Closure", size = 6)
+
+ggsave("Figures/20260212_time_series.png", time_series, width = 15, height = 10)
 ```
+
+
 # Before vs During vs After Closure
 
 Let's generate summary statistics by line for each of the three phases: 1) before, 2) during, and 3) after the Sumner Tunnel Closure
@@ -103,7 +106,7 @@ ridership_summary = ridership%>%
 
 We can now generate bar plots illustrating how mean ridership varied across the three phases
 ```{r}
-ggplot(ridership_summary, aes(x = closure, y = mean, fill = line)) +
+bar_3_phase = ggplot(ridership_summary, aes(x = closure, y = mean, fill = line)) +
   geom_col(width = 0.7, alpha = 0.85) +
   geom_errorbar(aes(ymin = lowq, ymax = highq), width = 0.2) +
   facet_wrap(~line, scales = "free_y") +
@@ -114,9 +117,13 @@ ggplot(ridership_summary, aes(x = closure, y = mean, fill = line)) +
     title = "Mean Daily Ridership Before, During, and After Sumner Tunnel Closure",
     subtitle = "Bars represent means; error bars represent 95% confidence intervals",
     caption = "Note: Ridership measured through MBTA Gated Station Validations \n 2022 Orange Line closure excluded from time series")+
-  theme_bw() +
+  theme_bw(base_size = 22) +
   theme(legend.position = "none", axis.text.x = element_text(angle = 30, hjust = 1))
+
+ggsave("Figures/20260212_bar_3_phase.png", bar_3_phase, width = 15, height = 10)
 ```
+
+
 We can also put the visual into numbers, calculating the % change in ridership between phases
 ```{r}
 ridership_summary %>%
@@ -141,7 +148,7 @@ Caveats:
 1) The time scales are wildly different across phases (Pre-closure spans 12+ months, closure 2 months, post-closure 1 month), and they also span different seasons, meaning that the observed differences above do not account for seasonal trends that could have impacted ridership (ex: summer tourism, college students leaving for summer break). Therefore, while the trends described above can yield interesting descriptive insights, but these should not be interpreted as the effects of the Sumner Tunnel Closure
 2) Similarly, there were other factors that could have impacted ridership during the closure apart from the closure itself. For instance, a resident of East Boston who does not have a car and never drives through the Sumner Tunnel might have decided to take advantage of the free Blue Line to go into downtown more often during the weekends and evenings. In such a case, the additional rides on the T would not have been the impact of the closure itself, but rather linked to the free fare regardless of the closure. In summary, it is important to not automatically attribute the increase in ridership to be regular drivers who switched to the T during the tunnel closure. 
 3) Finally, in the time series above, we see that Blue Line ridership steadily trended upwards through the first 6 months of 2023, before the closure. As such, the increase in ridership during the closure might have simply been the continuation of that trend, rather than stemming from the closure. 
-4) The findings above do not consider transfers between lines. For example, someone commuting from East Boston to Back Bay might take the Blue Line and transfer to the Orange Line at State, and vice versa upon returning home. This would be counted as 1 trip for each line based on tap-in validations.  
+4) The findings above do not consider transfers between lines. For example, someone commuting from East Boston to Back Bay might take the Blue Line and transfer to the Orange Line at State St, and vice versa upon returning home. This would be counted as 1 trip for each line based on tap-in validations. Similarly, transfers mean that we can't fully compare across lines assuming those lines are independent to each other.  
 
 
 # Summer 2022 vs 2023 comparison
@@ -165,7 +172,7 @@ closure_equivalent = ridership%>%
 
 We can now generate bar graphs and metrics illustrating the difference in ridership
 ```{r}
-ggplot(closure_equivalent, aes(x = closure_equivalent, y = mean, fill = line)) +
+bar_summers = ggplot(closure_equivalent, aes(x = closure_equivalent, y = mean, fill = line)) +
   geom_col(width = 0.7, alpha = 0.85) +
   geom_errorbar(aes(ymin = lowq, ymax = highq), width = 0.2) +
   facet_wrap(~line, scales = "free_y") +
@@ -176,8 +183,10 @@ ggplot(closure_equivalent, aes(x = closure_equivalent, y = mean, fill = line)) +
     title = "Mean Daily Ridership During Days of Sumner Tunnel Closure, 2022 vs 2023",
     subtitle = "Bars represent means; error bars represent 95% confidence intervals",
     caption = "Note: Ridership measured through MBTA Gated Station Validations. \n 2022 Orange Line closure excluded from time series") +
-  theme_bw() +
+  theme_bw(22) +
   theme(legend.position = "none", axis.text.x = element_text(angle = 0, hjust = 0.5))
+
+ggsave("Figures/20260212_bar_summer_comparison.png", bar_summers, width = 15, height = 10)
 
 closure_equivalent %>%
   select(line, closure_equivalent, mean) %>%
